@@ -15,7 +15,34 @@ partial class Meter {
  int[] Pixels(){return (int[])surface.current.Clone();}
  void Same(int[] a){Check(System.Linq.Enumerable.SequenceEqual(a,surface.current));}
  public static void Test(){
-   SetProcessDPIAware();
+   ConfigureDpi();
+   var colors=new uint[14];
+   for(int i=0;i<14;i++)colors[i]=0x302e2d;
+   colors[1]=0xffffff;colors[3]=0xffffffff;colors[5]=0xdddddd;colors[7]=0xeeeeee;
+   var filter=new ThemeFilter();
+   if(filter.Observe(Classify(colors))!=true)throw new Exception("Dark toolbar");
+   for(int i=0;i<14;i++)colors[i]=0xffffffff;
+   if(Classify(colors)!=null)throw new Exception("Invalid sample");
+   for(int i=0;i<14;i++)colors[i]=i<7?0xffffffu:0u;
+   if(Classify(colors)!=null)throw new Exception("Split vote");
+   for(int i=0;i<14;i++)colors[i]=0xf7f7f7;
+   for(int i=0;i<40;i++){
+    if(filter.Observe(Classify(colors))!=true || filter.Observe(false)!=true || filter.Observe(null)!=true)
+     throw new Exception("Transient light samples");
+   }
+   if(filter.Observe(false)!=true||filter.Observe(false)!=true||filter.Observe(false)!=false)
+    throw new Exception("Sustained theme change");
+   if(filter.Observe(true)!=false||filter.Observe(true)!=false||filter.Observe(true)!=true)
+    throw new Exception("Sustained dark change");
+   Console.WriteLine("Theme samples, invalid pixels, transient overlays and stable changes passed.");
+   if(Environment.GetEnvironmentVariable("METER_CHECK_TOOLBAR")=="1"){
+    var fg=GetForegroundWindow();
+    if(IsCodex(fg)){
+     string title;bool? value;
+     string hint;var pos=FindAnchor(fg,out title,out value,true,out hint);
+     Console.WriteLine("Toolbar: {0}, dark={1}",pos,value);
+    }
+   }
    using(var m=new Meter(true)){
     var handle=m.Handle;
     m.data=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Data>(new StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8).ReadToEnd());
@@ -57,6 +84,14 @@ partial class Meter {
     m.Dismiss();m.Settle();m.Check(!m.Inside(new Point(720,570)));m.Check(!m.opened && m.Bounds==extent);
     m.Press(new Point(btn.Left+15,btn.Top+15));var buttonBounds=m.button;m.Press(new Point(buttonBounds.X+15,buttonBounds.Y+15));
     m.Check(!m.opened && m.Bounds==extent);
+    foreach(int diameter in new[]{25,31,37,50}){
+     m.anchor=new Rectangle(700,825,diameter,diameter);
+     m.LayoutMeter();var scaled=m.button;m.Press(new Point(scaled.Left+10,scaled.Top+10));m.Settle();
+     var label=m.SummaryRow(1);m.Press(new Point(label.Left+10,label.Top+10));m.Settle();
+     var area=m.panel;m.Check(m.active==1&&m.Inside(m.PointToScreen(new Point(area.Left+22,area.Top+22))));
+     m.Snap("session-scale-"+diameter);
+     m.Dismiss();m.Settle();
+    }
     Console.WriteLine("Button fixed, 3 details aligned, 60 interrupted transitions, midpoint alpha and dismissal passed.");
    }
  }

@@ -18,7 +18,7 @@ for (let turn = 1; turn <= 8; turn++) {
     const usage = { input_tokens, output_tokens, cached_input_tokens: input_tokens - 1024,
       reasoning_output_tokens: 45, total_tokens: input_tokens + output_tokens }
     for (const key in totals) totals[key] += usage[key]
-    log('token_usage_record', {turn_id, response_id: turn_id+'-'+step, model: '示例模型',
+    log('token_usage_record', {turn_id, response_id: turn_id+'-'+step, model: '示例模型', model_provider: '示例服务商',
       usage, thread_token_usage: {...totals}})
     if (step < 3) {
       ms += 1200

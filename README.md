@@ -2,9 +2,11 @@
 
 **简体中文** · [English](README.en.md)
 
-A Windows companion for Codex. Track tokens, output speed, cache hits and context usage locally, with optional update checks via GitHub Releases.
+在 Windows 版 Codex 中，点击模型选择器旁的圆钮，查看当前模型的 Token 用量、缓存命中率、输出速度和上下文占用。切换服务商后，可以在本机报表中分别查看同名模型的用量。
 
-在 Windows 版 Codex 中，点击模型选择器左侧的圆钮，就能看到这次对话用了多少 Token、缓存命中率有多高、上下文还剩多少。圆钮外环显示上下文占用估算值，收起后不占用输入栏下方的空间。
+**v1.1.2** 新增多模型识别和数据来源标记，修复深色模式下打字时面板偶尔变亮的问题，并改善高 DPI 屏幕上的文字清晰度。[查看中英文版本说明](CHANGELOG.md)
+
+Track Codex usage by model and provider on Windows. Version 1.1.2 adds data source labels, steadier theme detection and sharper text.
 
 **[下载 Windows 安装包](https://github.com/1skybook1/codex-token-meter/releases/latest/download/Codex-Token-Windows.zip)** · [查看发行说明](https://github.com/1skybook1/codex-token-meter/releases/latest) · [统计口径](#统计口径)
 
@@ -23,6 +25,12 @@ A Windows companion for Codex. Track tokens, output speed, cache hits and contex
 4. 打开一个已有对话，点击圆钮，再点任意一行查看详情。再次点击同一行返回摘要，点击面板外或按 `Esc` 收起。
 
 从 GitHub 的 **Code → Download ZIP** 下载的是源码。请先运行 `编译圆钮.cmd`，生成 `SessionButton.exe` 后再安装。Windows 发行包中的程序未做代码签名。
+
+## 外观与清晰度
+
+右键系统托盘中的统计图标，打开 **外观**，可选择 **跟随 Codex**、**固定深色** 或 **固定浅色**。设置会保存在本机，重启后仍然生效。
+
+跟随模式只读取输入栏按钮周围的背景色，忽略被遮挡或取色失败的位置。切换主题后，连续三次检测一致才会改变已识别的主题。文字使用 3 倍分辨率绘制后缩放到实际显示尺寸，支持不同缩放比例的显示器。
 
 ## 更新
 
@@ -45,6 +53,17 @@ A Windows companion for Codex. Track tokens, output speed, cache hits and contex
 
 圆钮通过 Windows 辅助功能定位输入栏，作为独立浮层运行。三组详情共用固定大小的面板，支持浅色和深色显示。开启系统界面效果时，点击切换有约 135 毫秒的渐变。
 
+## 多模型识别
+
+点击「上下文占用」查看当前模型、服务商、窗口大小与来源。首次接入新模型后，先完成一次对话，让 Codex 写入记录。模型名称优先读取日志，缺少时参考工具栏或配置。窗口优先使用日志里的数值，再查找匹配模型的本机配置和模型目录。报表按服务商和模型分组。
+
+- 普通数字来自日志或完整字段的精确计算。0 表示记录为零。
+- ≈ 表示推算，例如由最近一次输入和输出估算的上下文占用率。
+- ≥ 表示记录不完整，仅显示已知小计。缓存字段不完整时不计算命中率。
+- — 表示缺失或不适用。插件不向模型服务商额外发送请求。
+
+支持 Codex 逐响应和累计日志，以及日志中保留的 OpenAI Responses、Chat Completions、DeepSeek、Claude 和 Gemini 等用量字段。第三方格式通过模拟记录测试，实际显示取决于服务商返回的字段。若中转服务只提供别名，插件无法还原其背后的真实模型。
+
 ## 统计口径
 
 | 指标 | 计算方法 |
@@ -52,8 +71,8 @@ A Windows companion for Codex. Track tokens, output speed, cache hits and contex
 | 轮数与步数 | 按对话轮次 ID 去重，每次模型响应记为一步。一轮对话可以包含多次工具调用和模型响应 |
 | 输出速度 | 最近一步的输出 Token 数除以估算耗时，包含首字等待。模型完成响应后更新，无法逐 Token 测速 |
 | 缓存命中率 | 缓存读取量除以输入总量。缓存计入输入，推理计入输出，均不重复累加 |
-| 上下文占用 | 最近一次响应的输入与输出总量除以模型窗口容量。压缩上下文后，估算值可能与客户端显示不同 |
-| 本机累计用量 | 按会话累计值的变化量统计，归入事件发生的本地日期。近七天包含今天。自动审核等独立会话可能计入本机汇总 |
+| 上下文占用 | 优先读取已用上下文，缺失时以最近一次响应的输入与输出之和估算，再除以窗口容量。压缩上下文后，估算值可能与客户端显示不同 |
+| 本机累计用量 | 优先统计每次响应，缺失时使用会话累计值的变化量，归入事件发生的本地日期。近七天包含今天。自动审核等独立会话可能计入本机汇总 |
 
 圆钮约每 3 秒检查一次本地数据。历史日志缺失、会话分叉、计数重置都可能造成偏差。统计结果仅供参考，无法用于确认官方账单或套餐余额。
 

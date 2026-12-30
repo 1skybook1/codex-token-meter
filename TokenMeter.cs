@@ -15,6 +15,11 @@ partial class Meter : Form {
  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+ static void ConfigureDpi(){
+  try{if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return;}catch(EntryPointNotFoundException){}
+  SetProcessDPIAware();
+ }
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT rect);
  struct RECT {public int l,t,r,b;}
  protected override bool ShowWithoutActivation {get{return true;}}
@@ -52,8 +57,87 @@ partial class Meter : Form {
  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
  [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc,int x,int y);
- static Rectangle FindAnchor(IntPtr h,out string name,out bool night){
-  name="";night=false;
+ enum ThemeChoice { Auto, Dark, Light }
+ ThemeChoice theme;
+ readonly string themeFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexTokenMeter","theme.txt");
+ readonly ThemeFilter themeFilter=new ThemeFilter();
+ sealed class ThemeFilter {
+  internal bool? Stable;
+  int opposite;
+  internal bool? Observe(bool? sample){
+   if(!sample.HasValue || sample==Stable)opposite=0;
+   else if(!Stable.HasValue || ++opposite>=3){Stable=sample;opposite=0;}
+   return Stable;
+  }
+ }
+ void SetTheme(ThemeChoice choice,ToolStripMenuItem menu){
+  theme=choice;
+  for(int i=0;i<menu.DropDownItems.Count;i++)
+   ((ToolStripMenuItem)menu.DropDownItems[i]).Checked=i==(int)choice;
+  dark=choice==ThemeChoice.Auto?(themeFilter.Stable??dark):choice==ThemeChoice.Dark;
+  locate=DateTime.MinValue;
+  if(Visible)Render(false);
+ }
+ void SetupTheme(){
+  var menu=new ToolStripMenuItem("外观");
+  foreach(string label in new[]{"跟随 Codex","固定深色","固定浅色"}){
+   var item=new ToolStripMenuItem(label);
+   var choice=(ThemeChoice)menu.DropDownItems.Count;
+   item.Click+=delegate{
+    SetTheme(choice,menu);
+    try{
+     Directory.CreateDirectory(Path.GetDirectoryName(themeFile));
+     File.WriteAllText(themeFile,choice.ToString());
+    }catch(Exception ex){MessageBox.Show(ex.Message,"无法保存外观设置");}
+   };
+   menu.DropDownItems.Add(item);
+  }
+  tray.ContextMenuStrip.Items.Add(menu);
+  var saved=ThemeChoice.Auto;
+  try{
+   ThemeChoice parsed;
+   if(File.Exists(themeFile)&&Enum.TryParse(File.ReadAllText(themeFile).Trim(),out parsed)&&Enum.IsDefined(typeof(ThemeChoice),parsed))saved=parsed;
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+  SetTheme(saved,menu);
+ }
+
+ [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+ [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window,uint flags);
+ static bool? Classify(uint[] colors){
+  int low=0,high=0;
+  foreach(uint bgr in colors){
+   if(bgr==0xffffffff)continue; // CLR_INVALID is a read error, not white.
+   int r=(int)(bgr&255),g=(int)((bgr>>8)&255),b=(int)((bgr>>16)&255);
+   int light=(r*54+g*183+b*19)/256;
+   if(light<105)low++;
+   if(light>170)high++;
+  }
+  int votes=Math.Max(8,colors.Length*2/3+1);
+  if(low>=votes)return true;
+  if(high>=votes)return false;
+  return null;
+ }
+ static bool? ToolbarTheme(IntPtr window,double left,System.Windows.Rect model,int buttonX){
+  // Sample toolbar padding only. Skip unrelated windows, e.g. an IME candidate list.
+  int span=Math.Max(0,buttonX-(int)left-6);
+  int[] columns={(int)left+span/4,(int)left+span/2,(int)left+span*3/4,
+    (int)model.Left-3,(int)model.Left+5,(int)model.Right-5,(int)model.Right+3};
+  var colors=new uint[columns.Length*2];
+  var dc=GetDC(IntPtr.Zero);
+  if(dc==IntPtr.Zero)return null;
+  try{
+   int k=0,dy=Math.Max(3,(int)(model.Height*.15));
+   foreach(int y in new[]{(int)model.Top+dy,(int)model.Bottom-dy})
+    foreach(int x in columns){
+     var target=WindowFromPoint(new Point(x,y));
+     colors[k++]=GetAncestor(target,2)==window?GetPixel(dc,x,y):0xffffffff;
+    }
+  }finally{ReleaseDC(IntPtr.Zero,dc);}
+  return Classify(colors);
+ }
+ static Rectangle FindAnchor(IntPtr h,out string name,out bool? night,bool sample,out string hint){
+  hint="";
+  name="";night=null;
   var root=UI.FromHandle(h);
   var bounds=root.Current.BoundingRectangle;
   var doc=root.FindFirst(TreeScope.Descendants,new PropertyCondition(UI.ControlTypeProperty,ControlType.Document));
@@ -76,9 +160,13 @@ partial class Meter : Form {
    }
    if(row.IsEmpty||Math.Abs(r.Top+r.Height/2-row.Top-row.Height/2)>row.Height*.38||r.Right>row.Left)continue;
    if(model.IsEmpty && row.Left-r.Right<row.Height*2.5 &&
-      (Regex.IsMatch(label,@"GPT|Codex|模型|model|auto|推理|Astra|High|Medium|Low",RegexOptions.IgnoreCase)
-       || (r.Width>row.Height*2.6 && row.Left-r.Right<row.Height*.7))){
-     model=r;continue;
+      (Regex.IsMatch(label,@"GPT|Codex|模型|model|auto|推理|Astra|High|Medium|Low|Claude|Gemini|Qwen|DeepSeek|Kimi|GLM|Mistral|Llama|MiniMax|Grok",RegexOptions.IgnoreCase)
+       || (label.Length>0 && r.Width>row.Height*1.25 && row.Left-r.Right<row.Height*.7 && !Regex.IsMatch(label,"权限|permission|添加文件|Add files",RegexOptions.IgnoreCase)))){
+     model=r;
+     var text=Regex.Replace(label,@"\s+"," ").Trim();
+     if(text.Length<=160&&!Regex.IsMatch(text,@"^(模型|选择模型|Select model|Model|Auto|自动)$",RegexOptions.IgnoreCase))
+      hint=Regex.Replace(text,@"\s+(低|中|高|极高|超高|Low|Medium|High|Extra High|xhigh)$","",RegexOptions.IgnoreCase);
+     continue;
    }
    if(!model.IsEmpty && r.Left<model.Left)left=Math.Max(left,r.Right);
    if(Regex.IsMatch(label,"^(添加文件|Add files|Attach)"))break;
@@ -88,16 +176,15 @@ partial class Meter : Form {
   int gap=Math.Max(4,d/5);
   int x=(int)model.Left-gap-d,y=(int)Math.Round(model.Top+(model.Height-d)/2);
   if(x<left+gap)return Rectangle.Empty;
-  var dc=GetDC(IntPtr.Zero);
-  uint pixel=GetPixel(dc,x+d+2,y+d/2);ReleaseDC(IntPtr.Zero,dc);
-  night=(pixel&255)<135;
+  if(sample)night=ToolbarTheme(h,left,model,x);
   return new Rectangle(x,y,d,d);
  }
- static Data Read(string name){
+ static Data Read(string name,string hint){
   var info=new ProcessStartInfo(node,"\""+script+"\""){
    CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardInput=true,
    StandardOutputEncoding=System.Text.Encoding.UTF8
   };
+  info.EnvironmentVariables["METER_MODEL_HINT"]=hint;
   using(var p=Process.Start(info)){
    var bytes=System.Text.Encoding.UTF8.GetBytes(name);
    p.StandardInput.BaseStream.Write(bytes,0,bytes.Length);p.StandardInput.Close();
@@ -114,6 +201,7 @@ partial class Meter : Form {
   tray.Icon=SystemIcons.Information;tray.Text="Codex Token 用量";tray.Visible=true;
   tray.ContextMenuStrip=new ContextMenuStrip();
   tray.ContextMenuStrip.Items.Add("刷新用量",null,delegate{refresh=DateTime.MinValue;});
+  SetupTheme();
   SetupUpdates();
   tray.ContextMenuStrip.Items.Add("退出用量浮层",null,delegate{Application.Exit();});
   timer.Interval=120;timer.Tick+=Tick;timer.Start();
@@ -145,24 +233,26 @@ partial class Meter : Form {
   if(busy || DateTime.UtcNow<locate)return;
   locate=DateTime.UtcNow.AddMilliseconds(1450);busy=true;
   var previous=title;var previousData=data;
+  bool sample=theme==ThemeChoice.Auto;
   bool update=DateTime.UtcNow>=refresh;
   ThreadPool.QueueUserWorkItem(delegate(object unused){
-   Rectangle pos=Rectangle.Empty;Data value=null;string name="";bool night=false;
+   Rectangle pos=Rectangle.Empty;Data value=null;string name="";bool? night=null;
    try{
     if(IsCodex(h)){
-     pos=FindAnchor(h,out name,out night);
-     if(!pos.IsEmpty)value=update||previous!=name?Read(name):previousData;
+     string hint;pos=FindAnchor(h,out name,out night,sample,out hint);
+     if(!pos.IsEmpty)value=update||previous!=name?Read(name,hint):previousData;
     }
    }catch{pos=Rectangle.Empty;}
    if(IsDisposed)return;
    BeginInvoke((Action)delegate{
     busy=false;
     if(h!=GetForegroundWindow()||!last.Equals(rect)||pos.IsEmpty||value==null){CloseBar();return;}
+    bool nextDark=theme==ThemeChoice.Auto?(themeFilter.Observe(night)??dark):theme==ThemeChoice.Dark;
     if(previous==name && pos.Size==anchor.Size && Math.Abs(pos.X-anchor.X)<=1 && Math.Abs(pos.Y-anchor.Y)<=1)pos=anchor;
     if(previous!=name||pos!=anchor){ResetPanel();fade.Reset();}
-    else if(Visible && !update && dark==night)return;
+    else if(Visible && !update && dark==nextDark)return;
     if(previous!=name||update)refresh=DateTime.UtcNow.AddSeconds(2);
-    title=name;anchor=pos;data=value;dark=night;
+    title=name;anchor=pos;data=value;dark=nextDark;
     LayoutMeter();if(!Visible)Show();
    });
   });
@@ -185,7 +275,7 @@ partial class Meter : Form {
  }
  void LayoutMeter(bool animate=false,bool switching=false){
   var screen=Screen.FromRectangle(anchor).WorkingArea;
-  unit=Math.Min(42,Math.Max(26,anchor.Height));
+  unit=Math.Min(68,Math.Max(27,anchor.Height));
   int available=anchor.Top-screen.Top-14;
   // Use the same row spacing for all three cards, keeping click targets stationary.
   unit=Math.Min(unit,Math.Max(18,available/15));
@@ -351,17 +441,31 @@ partial class Meter : Form {
   base.Dispose(disposing);
  }
 
+ // Render glyphs at 3x resolution, then resample only the text strip. The DIB
+ // and animation stay at native monitor resolution, with grayscale coverage.
+ const int TextScale=3;
  static void Draw(Graphics g,string s,Rectangle r,Color c,float size,TextFormatFlags align,bool bold){
-  // GDI+ preserves alpha when drawing glyphs into a transparent DIB.
+  if(string.IsNullOrEmpty(s)||r.Width<=0||r.Height<=0)return;
+  int scale=TextScale;
+  using(var strip=new Bitmap(r.Width*scale,r.Height*scale,System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+  using(var hi=Graphics.FromImage(strip))
   using(var fmt=new StringFormat(StringFormat.GenericTypographic))
   using(var brush=new SolidBrush(c)){
+   hi.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
    fmt.Alignment=align==TextFormatFlags.Right?StringAlignment.Far:StringAlignment.Near;
    fmt.LineAlignment=StringAlignment.Center;fmt.FormatFlags|=StringFormatFlags.NoWrap;
    fmt.Trimming=StringTrimming.EllipsisCharacter;
-   for(;size>=8;size-=.5f)using(var f=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)){
-    if(size>8.5 && g.MeasureString(s,f,4096,fmt).Width>r.Width)continue;
-    g.DrawString(s,f,brush,r,fmt);break;
-   }
+   for(size=(float)Math.Round(size*1.04);size>=8;size-=.5f)
+    using(var f=new Font("Microsoft YaHei UI",size*scale,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)){
+     if(size>8 && hi.MeasureString(s,f,16384,fmt).Width>strip.Width-2*scale)continue;
+     hi.DrawString(s,f,brush,new RectangleF(scale,0,strip.Width-2*scale,strip.Height),fmt);
+     break;
+    }
+   var state=g.Save();
+   g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+   g.PixelOffsetMode=PixelOffsetMode.Half;
+   g.DrawImage(strip,r,0,0,strip.Width,strip.Height,GraphicsUnit.Pixel);
+   g.Restore(state);
   }
  }
  double Percent(){
@@ -407,7 +511,7 @@ partial class Meter : Form {
   g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
   Color bg=dark?Color.FromArgb(40,41,45):Color.White;
   Color ink=dark?Color.FromArgb(242,243,246):Color.FromArgb(33,39,48);
-  Color muted=dark?Color.FromArgb(183,187,197):Color.FromArgb(90,99,115);
+  Color muted=dark?Color.FromArgb(200,205,215):Color.FromArgb(75,84,99);
   Color accent=dark?Color.FromArgb(130,181,255):Color.FromArgb(40,99,194);
   Color selected=dark?Color.FromArgb(47,62,83):Color.FromArgb(232,241,255);
   Color hi=dark?Color.FromArgb(56,57,62):Color.FromArgb(243,245,248);
@@ -453,7 +557,7 @@ partial class Meter : Form {
   Draw(g,lines[lines.Length-1],new Rectangle(panel.Left+pad,panel.Top+detailHeight-u*5/4,panel.Width-2*pad,u),muted,u*.41f,TextFormatFlags.Left,false);
  }
  [STAThread] static void Main(string[] args){
-  SetProcessDPIAware();node=args.Length>0?args[0]:"node.exe";
+  ConfigureDpi();node=args.Length>0?args[0]:"node.exe";
   if(args.Length==3 && args[1]=="--updated"){
    int pid;
    if(int.TryParse(args[2],out pid)){

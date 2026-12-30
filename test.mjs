@@ -19,5 +19,16 @@ try {
   assert.equal(r.days['2026-01-01'].cached,8)
   assert.equal(r.models.find(x=>x.model==='B').total,20)
   assert.equal(r.warnings.length,1)
-  console.log('Tests passed')
+  const turns=['a','b'].map((provider,i)=>({timestamp:'2026-01-02T12:00:0'+i,type:'token_usage_record',
+    payload:{model:'same',model_provider:provider,response_id:provider,usage:i?{input_tokens:60,output_tokens:15}:{prompt_tokens:80,completion_tokens:20,prompt_cache_hit_tokens:0}}}))
+  writeFileSync(join(home,'sessions','b.jsonl'),turns.map(x=>JSON.stringify(x)).join('\n'))
+  writeFileSync(join(home,'config.toml'),'profile="selected"\n[profiles.selected]\nmodel = "same"\nmodel_provider = "b"\nmodel_context_window=64_000\n')
+  const report=run()
+  assert.equal(report.summary.all.total,205)
+  assert.equal(report.days['2026-01-02'].cached,0)
+  assert.ok(report.days['2026-01-02'].partial.includes('cached'))
+  assert.equal(report.models.find(x=>x.provider==='b').cached,null)
+  assert.equal(report.models.find(x=>x.provider==='b').window.value,64000)
+  assert.equal(report.models.find(x=>x.provider==='a').window.kind,'missing')
+  console.log('Multi-provider report and archive tests passed')
 } finally { rmSync(home,{recursive:true,force:true}) }

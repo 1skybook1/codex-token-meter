@@ -7,7 +7,7 @@ $outDir = Join-Path $root 'dist'
 $files = @(
  'TokenMeter.cs','Update.cs','UpdateTests.cs','MeterTests.cs',
  'demo.mjs','session.mjs','test.mjs','session.test.mjs',
- 'README.md','README.en.md','build-release.ps1','docs/session.png','docs/context.png',
+ 'README.md','README.en.md','CHANGELOG.md','build-release.ps1','docs/session.png','docs/context.png',
  '一键安装.cmd','编译圆钮.cmd','安装插件.cmd','查看用量.cmd','新电脑安装说明.txt',
  'marketplace/.agents/plugins/marketplace.json',
  'marketplace/plugins/token-usage/.codex-plugin/plugin.json',

@@ -51,7 +51,7 @@ class UpdateTests {
   Check(Releases.Decode(Info("v0.9.0",digest))==null);
   Check(Releases.Decode(Info("v1.10.0",digest)).Version>Releases.Decode(Info("v1.9.0",digest)).Version);
   Reject(()=>Releases.Decode(Info("v2.0.0-beta",digest)));
-  Reject(()=>Releases.Decode(Info("v1.1.0","invalid")));
+  Reject(()=>Releases.Decode(Info(tag,"invalid")));
   Reject(()=>Releases.Decode(Info("v2.0.0",digest).Replace("{\"tag_name\"","{\"prerelease\":true,\"tag_name\"")));
   string stage=Path.Combine(temp,"stage"),root=Path.Combine(temp,"installed");
   Reject(()=>Releases.Extract(candidate,new byte[64],stage));
@@ -59,7 +59,7 @@ class UpdateTests {
   using(var mem=new MemoryStream()){
    using(var z=new ZipArchive(mem,ZipArchiveMode.Create,true))z.CreateEntry("../outside");
    byte[] bad=mem.ToArray();
-   Reject(()=>Releases.Extract(Releases.Decode(Info("v1.1.0",Releases.Hash(bad))),bad,stage));
+   Reject(()=>Releases.Extract(Releases.Decode(Info(tag,Releases.Hash(bad))),bad,stage));
   }
   Releases.Extract(candidate,package,stage);
   Copy(stage,root);

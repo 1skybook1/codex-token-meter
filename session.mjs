@@ -24,66 +24,49 @@ function find(title){
  }
  return search(path.join(home,'sessions'))||search(path.join(home,'archived_sessions'))
 }
-export function stats(events){
- const turns=new Set(), seen=new Set(), intervals=[], latencies=[]
- let start=0,steps=0,total={},last={},windowSize=0,model='',duration=0,speed=null,sampled=0,elapsed=0
- let current='',id='',lastTotal=-1,firstStep=true,modern=false
- function count(u,t,ts){
-  if(!u||!t)return
-  steps++;last=u;total=t;lastTotal=t.total_tokens
-  const ms=ts-start
-  if(start && ms>0 && u.output_tokens>0){
-   speed=u.output_tokens*1000/ms
-   duration+=ms;sampled+=u.output_tokens;elapsed=ms
-  }else speed=null
-  start=ts;firstStep=false
- }
- for(const {type,payload:p,timestamp} of events){
-  if(!p)continue
-  const ts=Date.parse(timestamp)
-  if(type==='session_meta'){id=p.id;windowSize=p.context_window||0}
-  if(type==='turn_context'){model=p.model||model;continue}
-  if(type==='token_usage_record'){
-   if((id&&p.thread_id&&p.thread_id!==id)||seen.has(p.response_id||p.thread_token_usage?.total_tokens))continue
-   seen.add(p.response_id||p.thread_token_usage?.total_tokens)
-   modern=true;model=p.model||model
-   if(p.turn_id)turns.add(p.turn_id)
-   count(p.usage,p.thread_token_usage,ts);continue
-  }
-  if(type==='response_item' && /_call_output$/.test(p.type)){start=ts;continue}
-  if(type!=='event_msg')continue
-  if(p.type==='task_started'){
-   current=p.turn_id||timestamp;turns.add(current);start=ts;firstStep=true
-   windowSize=p.model_context_window||windowSize
-  }
-  if(p.type==='task_complete'&&Number.isFinite(p.time_to_first_token_ms))latencies.push(p.time_to_first_token_ms)
-  if(p.type==='item_completed' && /CommandExecution|ToolCall|WebSearch|FileChange|ImageGeneration/.test(p.item?.type)){
-   if(p.completed_at_ms>p.started_at_ms)intervals.push([p.started_at_ms,p.completed_at_ms])
-  }
-  if(p.type==='token_count'&&p.info){
-   windowSize=p.info.model_context_window||windowSize
-   if(!modern && p.info.total_token_usage?.total_tokens>lastTotal){
-    count(p.info.last_token_usage,p.info.total_token_usage,ts)
-   }
-  }
- }
- let end=0,tools=0
- for(const [a,b] of intervals.sort((a,b)=>a[0]-b[0])){tools+=Math.max(0,b-Math.max(a,end));end=Math.max(end,b)}
+import {Session,aggregate,prefix,hitRate,resolveWindow,catalog} from './marketplace/plugins/token-usage/skills/token-usage/usage.mjs'
+
+export function stats(events,resources={},toolbar=''){
+ const s=new Session()
+ for(const e of events)s.feed(e)
+ const rows=s.finish(),total=aggregate(rows.map(r=>r.counts))
+ const tail=rows.at(-1)
+ const latest=tail?.epoch===s.epoch?tail:null,last=latest?.latest||{}
+ const configured=resources.selected||{}
+ const model=s.model||toolbar||(!s.provider||s.provider===configured.model_provider?configured.model:null)||''
+ const provider=s.provider||(model&&model===configured.model?configured.model_provider:null)||''
+ const w=resolveWindow(model,provider,s.window,resources)
+ const measured=latest?.used
+ const used=measured??last.total
+ const usedEstimated=measured==null
+ const rate=used!=null&&w.value?(usedEstimated||w.kind!=='reported'?'≈':'')+(used*100/w.value).toFixed(1)+'%':'—'
  const num=n=>n==null?'—':n.toLocaleString('en-US')
+ const qty=(obj,k)=>prefix(obj,k)+num(obj[k])
  const short=n=>n==null?'—':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':num(n)
- const sec=n=>n==null?'—':n>=60000?Math.floor(n/60000)+' 分 '+Math.floor(n%60000/1000)+' 秒':(n/1000).toFixed(2)+' 秒'
- const pct=(n,d)=>d&&n!=null?(n*100/d).toFixed(1)+'%':'—'
- const tps=n=>n==null?'—':Math.round(n)+' tok/s'
- const input=total.input_tokens,cached=total.cached_input_tokens,used=last.total_tokens
- const hit=pct(cached,input),ctx=pct(used,windowSize)
- return {id,labels:[turns.size+' 轮 '+steps+' 步  ·  '+tps(speed),short(total.total_tokens)+' tok  ·  缓存 '+hit,'上下文 '+ctx],
+ const sec=(n,est=false)=>n==null?'—':(est?'≈':'')+(n>=60000?Math.floor(n/60000)+' 分 '+Math.floor(n%60000/1000)+' 秒':(n/1000).toFixed(2)+' 秒')
+ const tps=(n,ms)=>n==null||!ms?'—':'≈'+Math.round(n*1000/ms)+' tok/s'
+ const speed=tps(last.output,latest?.ms)
+ const samples=rows.filter(r=>r.ms>0&&r.latest.output!=null)
+ const duration=samples.reduce((n,r)=>n+r.ms,0)
+ const sampled=samples.reduce((n,r)=>n+r.latest.output,0)
+ let end=0,tools=0
+ for(const [a,b] of s.intervals.sort((a,b)=>a[0]-b[0])){tools+=Math.max(0,b-Math.max(a,end));end=Math.max(end,b)}
+ const {input,cached}=total
+ const hit=hitRate(total)
+ const miss=input!=null&&cached!=null&&!total.partial.some(k=>k==='input'||k==='cached')?
+  (total.estimated.includes('input')?'≈':'')+num(input-cached):'—'
+ const origin=model?(s.model?'': '≈')+model:'—'
+ const turns=(s.turns.size||'—')+' 轮 '+(rows.length||'—')+' 步'
+ const remaining=w.value&&used!=null?(usedEstimated||w.kind!=='reported'?'≈':'')+num(Math.max(0,w.value-used)):'—'
+ return {id:s.id,model,provider,window:w,usage:total,
+ labels:[turns+'  ·  '+speed,prefix(total,'total')+short(total.total)+' tok  ·  缓存 '+hit,'上下文 '+rate],
  cards:[
- ['会话统计',turns.size+' 轮 '+steps+' 步','最近一步速度（估）',tps(speed),'最近一步输出',num(last.output_tokens)+' tok','最近一步耗时',speed?sec(elapsed):'—','会话平均速度（估）',tps(duration?sampled*1000/duration:null),'模型用时（估）',sec(duration),'工具用时（去重）',sec(tools),'平均首 Token 延迟',sec(latencies.length?latencies.reduce((a,b)=>a+b)/latencies.length:null),'每次模型响应计一步，速度含首字等待时间。'],
- ['Token 用量',num(total.total_tokens)+' tok','缓存命中率',hit,'输入合计',num(input),'未缓存输入',num(input!=null&&cached!=null?input-cached:null),'缓存读取',num(cached),'输出',num(total.output_tokens),'其中推理',num(total.reasoning_output_tokens),'当前会话累计值，缓存和推理不重复计入。'],
- ['上下文占用（估）',ctx,'模型',model||'—','上下文窗口',num(windowSize||null),'最近输入',num(last.input_tokens),'最近输出',num(last.output_tokens),'已用',num(used),'剩余',num(windowSize&&used!=null?Math.max(0,windowSize-used):null),'按最近一次请求的输入与输出估算。']
+ ['会话统计',turns,'最近一步速度',speed,'最近一步输出',qty(last,'output')+(last.output==null?'':' tok'),'最近一步耗时',sec(latest?.ms,true),'会话平均速度',tps(sampled,duration),'模型用时',sec(duration||null,true),'工具用时（去重）',sec(s.intervals.length?tools:null),'平均首 Token 延迟',sec(s.latencies.length?s.latencies.reduce((a,b)=>a+b)/s.latencies.length:null),'数值来自日志 · ≈ 估算（含首字等待） · — 缺失'],
+ ['Token 用量',total.total==null?'—':qty(total,'total')+' tok','缓存命中率',hit,'输入合计',qty(total,'input'),'未缓存输入',miss,'缓存读取',qty(total,'cached'),'输出',qty(total,'output'),'其中推理',qty(total,'reasoning'),'全会话 · 日志值无前缀 · ≈ 估算 · ≥ 部分 · — 缺失'],
+ ['上下文占用',rate,'当前模型',origin,'服务商',provider?(s.provider?'':'≈')+provider:'—','窗口 · '+w.source,(w.kind==='estimated'?'≈':'')+num(w.value),'最近输入',qty(last,'input'),'最近输出',qty(last,'output'),'已用',used==null?'—':(usedEstimated?'≈':'')+num(used),'剩余',remaining,'日志值无前缀 · ≈ 估算 · — 缺失']
  ]}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const file=find(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''))
- if(file)console.log(JSON.stringify(stats(lines(file))))
+ if(file)console.log(JSON.stringify(stats(lines(file),catalog(),process.env.METER_MODEL_HINT||'')))
 }

@@ -15,7 +15,7 @@ using System.Windows.Forms;
 #if UPDATE_TESTS
 [assembly: AssemblyVersion("1.0.0.0")]
 #else
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
 #endif
 
 internal static class Releases {
