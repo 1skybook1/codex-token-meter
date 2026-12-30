@@ -1,0 +1,11 @@
+{
+  "name": "token-usage",
+  "version": "1.0.0",
+  "description": "从本机 Codex 会话日志统计每日 Token 用量、缓存命中率和模型分布。",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Codex Token 统计",
+    "shortDescription": "查询今天、近七天、本月和历史用量",
+    "defaultPrompt": ["统计今天的 Codex Token 用量", "最近七天各模型用了多少 Token？"]
+  }
+}

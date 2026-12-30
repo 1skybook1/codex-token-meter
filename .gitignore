@@ -1,0 +1,13 @@
+# 编译产物和本机文件
+*.exe
+*.pdb
+*.zip
+*.lnk
+*.log
+*.jsonl
+.env*
+.codex/
+node_modules/
+dist/
+bin/
+obj/
