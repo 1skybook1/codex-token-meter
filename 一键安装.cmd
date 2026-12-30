@@ -17,12 +17,17 @@ for /f "delims=" %%F in ('dir /b /ad /o-d "%LOCALAPPDATA%\OpenAI\Codex\bin" 2^>n
 )
 goto nocli
 :plugin
+if /i "%~1"=="--refresh" goto refresh
 "%meterCli%" plugin marketplace add "%CD%\marketplace" || goto nocli
+:refresh
 "%meterCli%" plugin add token-usage@local-token-tools || goto nocli
+if /i "%~1"=="--refresh" exit /b 0
 echo Codex 查询插件已安装。
+if /i not "%~1"=="--test" echo installed> ".meter-plugin-installed"
 if /i "%~1"=="--test" goto done
 goto button
 :nocli
+if /i "%~1"=="--refresh" exit /b 1
 echo 查询插件未安装，请检查 Codex CLI 和上方提示。圆钮可以单独运行。
 if /i "%~1"=="--test" exit /b 1
 :button

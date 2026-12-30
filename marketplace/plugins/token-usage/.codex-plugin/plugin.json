@@ -1,6 +1,6 @@
 {
   "name": "token-usage",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "从本机 Codex 会话日志统计每日 Token 用量、缓存命中率和模型分布。",
   "skills": "./skills/",
   "interface": {

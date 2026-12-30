@@ -114,6 +114,7 @@ partial class Meter : Form {
   tray.Icon=SystemIcons.Information;tray.Text="Codex Token 用量";tray.Visible=true;
   tray.ContextMenuStrip=new ContextMenuStrip();
   tray.ContextMenuStrip.Items.Add("刷新用量",null,delegate{refresh=DateTime.MinValue;});
+  SetupUpdates();
   tray.ContextMenuStrip.Items.Add("退出用量浮层",null,delegate{Application.Exit();});
   timer.Interval=120;timer.Tick+=Tick;timer.Start();
   var handle=Handle;
@@ -343,6 +344,7 @@ partial class Meter : Form {
  }
  protected override void Dispose(bool disposing){
   if(disposing){
+   updateTimer.Dispose();
    timer.Dispose();
    if(surface!=null){surface.Dispose();surface=null;}
   }
@@ -452,11 +454,21 @@ partial class Meter : Form {
  }
  [STAThread] static void Main(string[] args){
   SetProcessDPIAware();node=args.Length>0?args[0]:"node.exe";
+  if(args.Length==3 && args[1]=="--updated"){
+   int pid;
+   if(int.TryParse(args[2],out pid)){
+    try{using(var old=Process.GetProcessById(pid))old.WaitForExit(15000);}
+    catch(ArgumentException){}
+   }
+  }
   bool first;
   using(var mutex=new Mutex(true,@"Local\CodexSessionMeter_v2",out first)){
    if(!first)return;
    Application.EnableVisualStyles();
-   using(var app=new Meter()){Application.Run();app.tray.Dispose();}
+   using(var app=new Meter()){
+    if(args.Length==3 && args[1]=="--updated")app.NotifyInstalled();
+    Application.Run();app.tray.Dispose();
+   }
   }
  }
 }

@@ -11,3 +11,6 @@ node_modules/
 dist/
 bin/
 obj/
+.meter-backup-*/
+.meter-stage-*/
+.meter-plugin-installed
